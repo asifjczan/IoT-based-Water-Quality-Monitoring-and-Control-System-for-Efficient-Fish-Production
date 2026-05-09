@@ -1,0 +1,44 @@
+[
+  {
+    "id": "tab_water_quality",
+    "type": "tab",
+    "label": "Water Quality Monitor",
+    "disabled": false,
+    "info": "IoT Water Quality Monitoring System\nUndergraduate Thesis — EEE\nESP32 → MQTT → Node-RED"
+  },
+
+  {"id":"mqtt_broker_local","type":"mqtt-broker","name":"Local Mosquitto","broker":"localhost","port":"1883","clientid":"NodeRED_WaterQuality","usetls":false,"compatmode":false,"keepalive":"60","cleansession":true,"birthTopic":"","birthQos":"0","birthPayload":"","closeTopic":"","closePayload":"","willTopic":"","willQos":"0","willPayload":""},
+
+  {"id":"n_mqtt_all","type":"mqtt in","z":"tab_water_quality","name":"fish/water/all","topic":"fish/water/all","qos":"0","datatype":"json","broker":"mqtt_broker_local","x":120,"y":80,"wires":[["n_json_parse"]]},
+
+  {"id":"n_json_parse","type":"json","z":"tab_water_quality","name":"Parse JSON","property":"payload","action":"obj","pretty":false,"x":310,"y":80,"wires":[["n_split_params","n_check_alerts","n_store_history"]]},
+
+  {"id":"n_split_params","type":"function","z":"tab_water_quality","name":"Split to individual msgs","func":"var base = msg.payload;\nvar topics = ['temperature','ph','turbidity','salinity'];\nvar msgs = topics.map(function(k){\n  return { topic: k, payload: parseFloat(base[k]) };\n});\nreturn [msgs];","outputs":1,"noerr":0,"x":520,"y":60,"wires":[["n_gauge_temp","n_gauge_ph","n_gauge_turb","n_gauge_sal","n_chart_all"]]},
+
+  {"id":"n_check_alerts","type":"function","z":"tab_water_quality","name":"Check Thresholds","func":"var p = msg.payload;\nvar alerts = [];\nif(p.alert_temp) alerts.push('⚠ Temperature: '+p.temperature+' °C (ideal 25–30)');\nif(p.alert_ph)   alerts.push('⚠ pH: '+p.ph+' (ideal 6.5–8.5)');\nif(p.alert_turb) alerts.push('⚠ Turbidity: '+p.turbidity+' NTU (max 25)');\nif(p.alert_sal)  alerts.push('⚠ Salinity: '+p.salinity+' ppt (max 5)');\nif(alerts.length > 0){\n  msg.payload = alerts.join('\\n');\n  msg.alertActive = true;\n  return msg;\n}\nmsg.payload = '✓ All parameters within range';\nmsg.alertActive = false;\nreturn msg;","outputs":1,"noerr":0,"x":510,"y":120,"wires":[["n_alert_text","n_alert_colour"]]},
+
+  {"id":"n_alert_colour","type":"function","z":"tab_water_quality","name":"Alert Colour","func":"msg.ui_control = { color: msg.alertActive ? '#e74c3c' : '#2ecc71' };\nreturn msg;","outputs":1,"noerr":0,"x":710,"y":120,"wires":[["n_ui_alert_banner"]]},
+
+  {"id":"n_store_history","type":"function","z":"tab_water_quality","name":"Build history CSV row","func":"var p = msg.payload;\nvar ts = new Date().toISOString();\nmsg.payload = ts+','+p.temperature+','+p.ph+','+p.turbidity+','+p.salinity+'\\n';\nreturn msg;","outputs":1,"noerr":0,"x":520,"y":160,"wires":[["n_file_log"]]},
+
+  {"id":"n_file_log","type":"file","z":"tab_water_quality","name":"Log to CSV","filename":"water_quality_log.csv","appendNewline":false,"createDir":true,"overwriteFile":"false","x":720,"y":160,"wires":[[]]},
+
+  {"id":"n_gauge_temp","type":"ui_gauge","z":"tab_water_quality","name":"Temperature","group":"grp_main","order":1,"width":"3","height":"3","gtype":"gage","title":"Temperature","label":"°C","format":"{{value | number:1}}","min":0,"max":40,"colors":["#2980b9","#27ae60","#e74c3c"],"seg1":"25","seg2":"30","x":760,"y":40,"wires":[]},
+
+  {"id":"n_gauge_ph","type":"ui_gauge","z":"tab_water_quality","name":"pH","group":"grp_main","order":2,"width":"3","height":"3","gtype":"gage","title":"pH Level","label":"","format":"{{value | number:1}}","min":0,"max":14,"colors":["#e74c3c","#27ae60","#8e44ad"],"seg1":"6.5","seg2":"8.5","x":760,"y":80,"wires":[]},
+
+  {"id":"n_gauge_turb","type":"ui_gauge","z":"tab_water_quality","name":"Turbidity","group":"grp_main","order":3,"width":"3","height":"3","gtype":"gage","title":"Turbidity","label":"NTU","format":"{{value | number:1}}","min":0,"max":100,"colors":["#27ae60","#f39c12","#e74c3c"],"seg1":"10","seg2":"25","x":760,"y":120,"wires":[]},
+
+  {"id":"n_gauge_sal","type":"ui_gauge","z":"tab_water_quality","name":"Salinity","group":"grp_main","order":4,"width":"3","height":"3","gtype":"gage","title":"Salinity","label":"ppt","format":"{{value | number:2}}","min":0,"max":20,"colors":["#27ae60","#f39c12","#e74c3c"],"seg1":"3","seg2":"5","x":760,"y":160,"wires":[]},
+
+  {"id":"n_chart_all","type":"ui_chart","z":"tab_water_quality","name":"Trend Chart","group":"grp_chart","order":1,"width":"12","height":"5","label":"Water Quality Trend","chartType":"line","legend":"true","xformat":"HH:mm:ss","interpolate":"linear","nodata":"Waiting for data...","dot":false,"ymin":"","ymax":"","removeOlder":1,"removeOlderPoints":"60","removeOlderUnit":"3600","cutout":0,"useOneColor":false,"colors":["#e74c3c","#8e44ad","#3498db","#27ae60"],"x":760,"y":200,"wires":[[]]},
+
+  {"id":"n_alert_text","type":"ui_text","z":"tab_water_quality","group":"grp_alerts","order":1,"width":"12","height":"2","name":"Alert Banner","label":"","format":"<p style='font-size:1.1em; padding:6px 0'>{{msg.payload}}</p>","layout":"row-spread","x":760,"y":240,"wires":[]},
+
+  {"id":"n_ui_alert_banner","type":"ui_template","z":"tab_water_quality","group":"grp_alerts","name":"Alert Style","order":2,"width":"0","height":"0","format":"<style>.nr-dashboard-theme .nr-widget { background: {{msg.ui_control.color}} !important; }</style>","storeOutMessages":false,"fwdInMessages":true,"resendOnRefresh":false,"templateScope":"local","x":920,"y":120,"wires":[[]]},
+
+  {"id":"grp_main","type":"ui_group","name":"Live Readings","tab":"ui_tab_dash","order":1,"disp":true,"width":"12","collapse":false},
+  {"id":"grp_chart","type":"ui_group","name":"Trend (Last Hour)","tab":"ui_tab_dash","order":2,"disp":true,"width":"12","collapse":false},
+  {"id":"grp_alerts","type":"ui_group","name":"Alerts","tab":"ui_tab_dash","order":3,"disp":true,"width":"12","collapse":false},
+  {"id":"ui_tab_dash","type":"ui_tab","name":"Water Quality","icon":"dashboard","order":1,"disabled":false,"hidden":false}
+]

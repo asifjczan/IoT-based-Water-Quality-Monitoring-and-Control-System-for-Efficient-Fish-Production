@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Water Quality Monitor — Fish Production</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@300;400;600;700&display=swap');
+
+    :root {
+      --bg:       #0a1628;
+      --surface:  #0f2040;
+      --border:   #1a3358;
+      --text:     #cdd9f0;
+      --muted:    #4a6490;
+      --ok:       #00d4a0;
+      --warn:     #f0a500;
+      --danger:   #f03a5f;
+      --blue:     #3a7ff0;
+      --radius:   12px;
+      --mono:     'IBM Plex Mono', monospace;
+      --sans:     'IBM Plex Sans', sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100vh;
+    }
+
+    /* ── Header ── */
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 18px 32px;
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 12px;
+    }
+    .header-left h1 { font-size: 1.05rem; font-weight: 700; letter-spacing: 0.01em; }
+    .header-left p  { font-size: 0.72rem; color: var(--muted); font-family: var(--mono); margin-top: 2px; }
+
+    .header-right { display: flex; align-items: center; gap: 16px; }
+    #conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); transition: background .4s; }
+    #conn-dot.on  { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    #conn-dot.off { background: var(--danger); }
+    #conn-label { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+    #sample-count { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+
+    /* ── Alert Banner ── */
+    #alert-banner {
+      display: none;
+      background: rgba(240, 58, 95, 0.12);
+      border-bottom: 2px solid var(--danger);
+      padding: 10px 32px;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--danger);
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    #alert-banner.visible { display: flex; }
+    .alert-tag {
+      background: rgba(240, 58, 95, 0.18);
+      border: 1px solid var(--danger);
+      border-radius: 4px;
+      padding: 3px 10px;
+    }
+
+    /* ── Main Grid ── */
+    main {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 28px 24px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+
+    /* ── Sensor Card ── */
+    .sensor-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 20px 18px;
+      display: flex; flex-direction: column; gap: 14px;
+      transition: border-color .4s, box-shadow .4s;
+      position: relative;
+    }
+    .sensor-card .top-bar {
+      position: absolute; top: 0; left: 0; right: 0; height: 3px;
+      border-radius: var(--radius) var(--radius) 0 0;
+      background: var(--border);
+      transition: background .4s;
+    }
+    .sensor-card.ok     .top-bar { background: var(--ok); }
+    .sensor-card.warn   .top-bar { background: var(--warn); }
+    .sensor-card.danger .top-bar { background: var(--danger); }
+
+    .sensor-card.ok     { border-color: rgba(0,212,160,.25); }
+    .sensor-card.danger { border-color: rgba(240,58,95,.35); box-shadow: 0 0 24px rgba(240,58,95,.08); }
+    .sensor-card.warn   { border-color: rgba(240,165,0,.25); }
+
+    .card-label {
+      font-size: 0.7rem; font-weight: 600; letter-spacing: 0.12em;
+      text-transform: uppercase; color: var(--muted);
+    }
+    .card-value {
+      font-family: var(--mono);
+      font-size: 2.4rem; font-weight: 600;
+      line-height: 1; color: var(--text);
+      transition: color .4s;
+    }
+    .card-value .unit { font-size: 1rem; color: var(--muted); margin-left: 4px; }
+
+    .sensor-card.ok     .card-value { color: var(--ok);     }
+    .sensor-card.warn   .card-value { color: var(--warn);   }
+    .sensor-card.danger .card-value { color: var(--danger); }
+
+    .card-range {
+      font-family: var(--mono); font-size: 0.68rem; color: var(--muted);
+    }
+    .card-status-pill {
+      display: inline-block;
+      font-family: var(--mono); font-size: 0.65rem;
+      padding: 3px 10px; border-radius: 99px;
+      background: var(--border); color: var(--muted);
+      align-self: flex-start;
+      transition: background .4s, color .4s;
+    }
+    .sensor-card.ok     .card-status-pill { background: rgba(0,212,160,.15); color: var(--ok); }
+    .sensor-card.warn   .card-status-pill { background: rgba(240,165,0,.15); color: var(--warn); }
+    .sensor-card.danger .card-status-pill { background: rgba(240,58,95,.15); color: var(--danger); }
+
+    /* ── Bar indicator ── */
+    .bar-wrap { background: var(--border); border-radius: 99px; height: 5px; overflow: hidden; }
+    .bar-fill  { height: 100%; border-radius: 99px; width: 0%; transition: width .8s ease, background .4s; background: var(--muted); }
+    .sensor-card.ok     .bar-fill { background: var(--ok); }
+    .sensor-card.warn   .bar-fill { background: var(--warn); }
+    .sensor-card.danger .bar-fill { background: var(--danger); }
+
+    /* ── Chart Section ── */
+    .chart-section {
+      grid-column: 1 / -1;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+    }
+    .chart-section h2 {
+      font-size: 0.75rem; font-weight: 600; letter-spacing: 0.1em;
+      text-transform: uppercase; color: var(--muted); margin-bottom: 16px;
+    }
+    #trend-chart {
+      width: 100%; height: 180px;
+      display: block;
+    }
+
+    /* ── Info Row ── */
+    .info-row {
+      grid-column: 1 / -1;
+      display: flex; gap: 12px; flex-wrap: wrap;
+    }
+    .info-chip {
+      font-family: var(--mono); font-size: 0.7rem;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 16px; color: var(--muted);
+    }
+    .info-chip span { color: var(--text); }
+
+    /* ── Log ── */
+    .log-section {
+      grid-column: 1 / -1;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 18px 22px;
+    }
+    .log-section h2 {
+      font-size: 0.72rem; font-weight: 600; letter-spacing: 0.1em;
+      text-transform: uppercase; color: var(--muted); margin-bottom: 12px;
+    }
+    #log-list {
+      font-family: var(--mono); font-size: 0.7rem; color: var(--muted);
+      max-height: 120px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 3px;
+    }
+    .log-entry { display: flex; gap: 10px; }
+    .log-ts  { color: var(--border); min-width: 85px; }
+    .log-ok   .log-msg { color: var(--ok); }
+    .log-warn .log-msg { color: var(--warn); }
+    .log-err  .log-msg { color: var(--danger); }
+    .log-info .log-msg { color: var(--text); }
+
+    @media (max-width: 700px) {
+      main { grid-template-columns: 1fr 1fr; }
+      .chart-section, .info-row, .log-section { grid-column: 1 / -1; }
+    }
+    @media (max-width: 440px) {
+      main { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <h1>🐟 Water Quality Monitoring System</h1>
+    <p>ESP32 · MQTT · fish/water/all · Undergraduate Thesis EEE</p>
+  </div>
+  <div class="header-right">
+    <div id="conn-dot" class="off"></div>
+    <span id="conn-label">Connecting…</span>
+    <span id="sample-count" style="margin-left:12px">Samples: 0</span>
+  </div>
+</header>
+
+<div id="alert-banner"></div>
+
+<main>
+
+  <!-- Temperature -->
+  <div class="sensor-card" id="card-temp">
+    <div class="top-bar"></div>
+    <div class="card-label">Temperature</div>
+    <div class="card-value" id="val-temp">--<span class="unit">°C</span></div>
+    <div class="bar-wrap"><div class="bar-fill" id="bar-temp"></div></div>
+    <div class="card-range">Ideal: 25 – 30 °C</div>
+    <div class="card-status-pill" id="pill-temp">Waiting</div>
+  </div>
+
+  <!-- pH -->
+  <div class="sensor-card" id="card-ph">
+    <div class="top-bar"></div>
+    <div class="card-label">pH Level</div>
+    <div class="card-value" id="val-ph">--<span class="unit">pH</span></div>
+    <div class="bar-wrap"><div class="bar-fill" id="bar-ph"></div></div>
+    <div class="card-range">Ideal: 6.5 – 8.5</div>
+    <div class="card-status-pill" id="pill-ph">Waiting</div>
+  </div>
+
+  <!-- Turbidity -->
+  <div class="sensor-card" id="card-turb">
+    <div class="top-bar"></div>
+    <div class="card-label">Turbidity</div>
+    <div class="card-value" id="val-turb">--<span class="unit">NTU</span></div>
+    <div class="bar-wrap"><div class="bar-fill" id="bar-turb"></div></div>
+    <div class="card-range">Ideal: &lt; 25 NTU</div>
+    <div class="card-status-pill" id="pill-turb">Waiting</div>
+  </div>
+
+  <!-- Salinity -->
+  <div class="sensor-card" id="card-sal">
+    <div class="top-bar"></div>
+    <div class="card-label">Salinity</div>
+    <div class="card-value" id="val-sal">--<span class="unit">ppt</span></div>
+    <div class="bar-wrap"><div class="bar-fill" id="bar-sal"></div></div>
+    <div class="card-range">Ideal: 0 – 5 ppt</div>
+    <div class="card-status-pill" id="pill-sal">Waiting</div>
+  </div>
+
+  <!-- Info chips -->
+  <div class="info-row">
+    <div class="info-chip">Broker: <span id="chip-broker">broker.hivemq.com</span></div>
+    <div class="info-chip">Topic: <span>fish/water/all</span></div>
+    <div class="info-chip">Last update: <span id="chip-time">—</span></div>
+    <div class="info-chip">Uptime (device): <span id="chip-uptime">—</span></div>
+  </div>
+
+  <!-- Trend Chart -->
+  <div class="chart-section">
+    <h2>Trend — Last 30 Readings</h2>
+    <canvas id="trend-chart"></canvas>
+  </div>
+
+  <!-- Log -->
+  <div class="log-section">
+    <h2>Event Log</h2>
+    <div id="log-list"></div>
+  </div>
+
+</main>
+
+<script>
+// ── Config ──────────────────────────────────────────────────
+const BROKER   = 'wss://broker.hivemq.com:8884/mqtt';
+const TOPIC    = 'fish/water/all';
+// For local Node-RED Mosquitto (uncomment and update IP):
+// const BROKER = 'ws://192.168.1.X:1884';
+
+// ── Thresholds ───────────────────────────────────────────────
+const THRESHOLDS = {
+  temperature: { min: 25,  max: 30,  unit: '°C',  absMax: 50  },
+  ph:          { min: 6.5, max: 8.5, unit: 'pH',  absMax: 14  },
+  turbidity:   { min: 0,   max: 25,  unit: 'NTU', absMax: 100 },
+  salinity:    { min: 0,   max: 5,   unit: 'ppt', absMax: 20  },
+};
+
+// ── Chart state ──────────────────────────────────────────────
+const HIST_LEN = 30;
+const history  = { labels:[], temperature:[], ph:[], turbidity:[], salinity:[] };
+let   sampleCount = 0;
+
+// ── MQTT ─────────────────────────────────────────────────────
+let client;
+function connect() {
+  client = mqtt.connect(BROKER, {
+    clientId: 'WebDash_WQ_' + Math.random().toString(16).slice(2,8),
+    clean: true,
+  });
+  client.on('connect', () => {
+    setConn(true);
+    log('Connected to MQTT broker', 'ok');
+    client.subscribe(TOPIC);
+  });
+  client.on('message', (topic, payload) => {
+    try {
+      const data = JSON.parse(payload.toString());
+      onData(data);
+    } catch(e) { log('Parse error: ' + e.message, 'err'); }
+  });
+  client.on('error',  e  => log('MQTT error: ' + e.message, 'err'));
+  client.on('close',  () => { setConn(false); log('Disconnected', 'warn'); });
+}
+
+// ── Data handler ─────────────────────────────────────────────
+function onData(d) {
+  sampleCount++;
+  document.getElementById('sample-count').textContent = 'Samples: ' + sampleCount;
+  document.getElementById('chip-time').textContent    = new Date().toLocaleTimeString();
+  if (d.uptime_s !== undefined) {
+    const u = parseInt(d.uptime_s);
+    document.getElementById('chip-uptime').textContent =
+      Math.floor(u/3600)+'h ' + Math.floor((u%3600)/60)+'m ' + (u%60)+'s';
+  }
+
+  const params = ['temperature','ph','turbidity','salinity'];
+  const valIds = ['val-temp','val-ph','val-turb','val-sal'];
+  const barIds = ['bar-temp','bar-ph','bar-turb','bar-sal'];
+  const crdIds = ['card-temp','card-ph','card-turb','card-sal'];
+  const pilIds = ['pill-temp','pill-ph','pill-turb','pill-sal'];
+
+  const alerts = [];
+
+  params.forEach((p, i) => {
+    const val = parseFloat(d[p]);
+    const cfg = THRESHOLDS[p];
+    if (isNaN(val)) return;
+
+    // Display value (2 decimal for salinity, 1 for others)
+    const disp = p === 'salinity' ? val.toFixed(3) : val.toFixed(1);
+    document.getElementById(valIds[i]).innerHTML =
+      disp + '<span class="unit">' + cfg.unit + '</span>';
+
+    // Bar %
+    const pct = Math.min(100, (val / cfg.absMax) * 100);
+    document.getElementById(barIds[i]).style.width = pct + '%';
+
+    // Status
+    const outOfRange = (val < cfg.min || val > cfg.max);
+    const card = document.getElementById(crdIds[i]);
+    const pill = document.getElementById(pilIds[i]);
+    card.className = 'sensor-card ' + (outOfRange ? 'danger' : 'ok');
+    pill.textContent = outOfRange ? '⚠ OUT OF RANGE' : '✓ Normal';
+
+    if (outOfRange) alerts.push(p.charAt(0).toUpperCase()+p.slice(1)+': '+disp+' '+cfg.unit);
+  });
+
+  // Alert banner
+  const banner = document.getElementById('alert-banner');
+  if (alerts.length > 0) {
+    banner.innerHTML = '<strong style="margin-right:8px">⚠ ALERTS:</strong>' +
+      alerts.map(a => '<span class="alert-tag">'+a+'</span>').join('');
+    banner.classList.add('visible');
+    log('Alert: ' + alerts.join(' | '), 'warn');
+  } else {
+    banner.classList.remove('visible');
+  }
+
+  // History & chart
+  const ts = new Date().toLocaleTimeString('en', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  history.labels.push(ts);
+  params.forEach(p => history[p].push(parseFloat(d[p]) || 0));
+  if (history.labels.length > HIST_LEN) {
+    history.labels.shift();
+    params.forEach(p => history[p].shift());
+  }
+  drawChart();
+}
+
+// ── Simple Canvas Chart ───────────────────────────────────────
+const COLORS = {
+  temperature: '#f03a5f',
+  ph:          '#a55bf0',
+  turbidity:   '#3a7ff0',
+  salinity:    '#00d4a0',
+};
+
+function drawChart() {
+  const canvas = document.getElementById('trend-chart');
+  const ctx    = canvas.getContext('2d');
+  const W = canvas.offsetWidth; canvas.width  = W;
+  const H = 180;                canvas.height = H;
+  const pad = { top: 12, right: 20, bottom: 28, left: 44 };
+  const cW  = W - pad.left - pad.right;
+  const cH  = H - pad.top  - pad.bottom;
+  const n   = history.labels.length;
+  if (n < 2) return;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Grid
+  ctx.strokeStyle = '#1a3358';
+  ctx.lineWidth   = 1;
+  for (let r = 0; r <= 4; r++) {
+    const y = pad.top + (cH / 4) * r;
+    ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + cW, y); ctx.stroke();
+  }
+
+  // Each series (normalize 0–1 using absMax)
+  const params = ['temperature','ph','turbidity','salinity'];
+  params.forEach(p => {
+    const cfg = THRESHOLDS[p];
+    const data = history[p];
+    ctx.strokeStyle = COLORS[p];
+    ctx.lineWidth   = 2;
+    ctx.beginPath();
+    data.forEach((val, i) => {
+      const x = pad.left + (i / (n - 1)) * cW;
+      const y = pad.top  + cH - (val / cfg.absMax) * cH;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+
+  // X axis labels
+  ctx.fillStyle   = '#4a6490';
+  ctx.font        = '10px IBM Plex Mono, monospace';
+  ctx.textAlign   = 'center';
+  [0, Math.floor(n/2), n-1].forEach(i => {
+    if (history.labels[i]) {
+      const x = pad.left + (i / (n - 1)) * cW;
+      ctx.fillText(history.labels[i], x, H - 6);
+    }
+  });
+
+  // Legend
+  const items = [
+    ['Temp', 'temperature'], ['pH', 'ph'], ['Turb', 'turbidity'], ['Sal', 'salinity']
+  ];
+  let lx = pad.left;
+  ctx.textAlign = 'left';
+  items.forEach(([label, key]) => {
+    ctx.fillStyle = COLORS[key];
+    ctx.fillRect(lx, 4, 10, 6);
+    ctx.fillText(label, lx + 13, 12);
+    lx += 60;
+  });
+}
+
+// ── Log ───────────────────────────────────────────────────────
+function log(msg, type = 'info') {
+  const el  = document.getElementById('log-list');
+  const div = document.createElement('div');
+  div.className = 'log-entry log-' + type;
+  div.innerHTML = `<span class="log-ts">${new Date().toLocaleTimeString()}</span><span class="log-msg">${msg}</span>`;
+  el.prepend(div);
+  if (el.children.length > 60) el.removeChild(el.lastChild);
+}
+
+function setConn(on) {
+  document.getElementById('conn-dot').className   = on ? 'on' : 'off';
+  document.getElementById('conn-label').textContent = on ? 'Connected' : 'Disconnected';
+}
+
+// ── Boot ──────────────────────────────────────────────────────
+connect();
+log('Dashboard loaded — connecting to MQTT broker', 'info');
+window.addEventListener('resize', drawChart);
+</script>
+</body>
+</html>
